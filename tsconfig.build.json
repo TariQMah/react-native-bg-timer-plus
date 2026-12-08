@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig",
+  "compilerOptions": {
+    "types": ["react-native"]
+  },
+  "include": ["src"],
+  "exclude": ["src/**/__tests__", "example", "lib", "jest", "plugin", "scripts"]
+}

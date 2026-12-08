@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  js:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: llms-full.txt is in sync and README links resolve
+        run: node docs/scripts/build-llms-full.mjs --check
+      - name: Tarball contains the build output
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e '
+            const f = require("./pack.json")[0].files.map((x) => x.path);
+            const need = ["lib/", "android/", "ios/", "jest/", "plugin/build/", "app.plugin.js", "README.md", "llms.txt", "AGENTS.md", "skills/"];
+            const missing = need.filter((p) => !f.some((x) => x.startsWith(p)));
+            if (missing.length) { console.error("missing: " + missing.join(", ")); process.exit(1); }
+            console.log(f.length + " files OK");
+          '
+
+  android:
+    name: Android build + JVM tests (example)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm ci
+        working-directory: example
+      - name: Assemble the example (New Architecture, one ABI) and run the library's JVM tests
+        working-directory: example/android
+        run: >
+          ./gradlew assembleDebug :react-native-background-timer:testDebugUnitTest
+          -PreactNativeArchitectures=x86_64 --no-daemon --stacktrace
+
+  ios:
+    name: iOS example build (simulator)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '^26.4'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+          working-directory: example
+      - run: npm ci
+      - run: npm ci
+        working-directory: example
+      - uses: actions/cache@v4
+        with:
+          path: example/ios/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('example/ios/Podfile.lock') }}
+      - name: pod install
+        working-directory: example/ios
+        run: bundle exec pod install
+      - name: xcodebuild (simulator, no signing)
+        working-directory: example/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace BgTimerPlusExample.xcworkspace -scheme BgTimerPlusExample \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 80

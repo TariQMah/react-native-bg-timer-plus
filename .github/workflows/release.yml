@@ -1,0 +1,62 @@
+# Publishes react-native-bg-timer-plus to npm with provenance (https://docs.npmjs.com/generating-provenance-statements).
+#
+# Owner setup (once): npmjs.com → Access Tokens → granular token with read/write on react-native-bg-timer-plus
+# (or an Automation token for the very first publish) → GitHub → Settings → Secrets and variables → Actions →
+# New repository secret NPM_TOKEN.
+#
+# Release: bump "version", move the CHANGELOG notes under the new version, commit, then
+#   git tag v2.5.0 && git push origin v2.5.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Run npm publish --dry-run
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # GitHub release
+  id-token: write # npm provenance (OIDC)
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Tag matches package.json
+        if: github.event_name == 'push'
+        run: |
+          V=$(node -p "require('./package.json').version")
+          [ "v${V}" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != v${V}"; exit 1; }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: node docs/scripts/build-llms-full.mjs --check
+      - name: Publish with provenance
+        run: npm publish --provenance --access public ${{ (github.event_name == 'workflow_dispatch' && inputs.dry-run) && '--dry-run' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md

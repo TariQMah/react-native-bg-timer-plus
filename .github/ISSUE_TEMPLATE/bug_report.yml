@@ -1,0 +1,85 @@
+name: Bug report
+description: A timer does not fire, fires late, does not cancel, or the build fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read **What this cannot do** in the README first: iOS suspends apps about 30 s after backgrounding,
+        killed apps run no timers, and Doze / OEM battery savers apply on Android.
+  - type: checkboxes
+    attributes:
+      label: Before you submit
+      options:
+        - label: I am on the latest version.
+          required: true
+        - label: I rebuilt the native app after installing (not Expo Go).
+          required: true
+        - label: "`npx react-native-bg-timer-plus doctor` shows exactly one RNBackgroundTimer provider."
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: 2.5.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed as
+      options:
+        - npm alias (react-native-background-timer → react-native-bg-timer-plus)
+        - its own name (react-native-bg-timer-plus)
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal code to reproduce
+      render: tsx
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: getInfo() and timer stats
+      description: 'Paste `JSON.stringify(await BackgroundTimer.getInfo())` and, for timing issues, `BackgroundTimer.getAllTimerStats()`.'
+      render: json
+  - type: dropdown
+    id: state
+    attributes:
+      label: App state when it went wrong
+      multiple: true
+      options:
+        - foreground
+        - background, screen on
+        - background, screen off
+        - foreground service running
+        - after a JS reload
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Output of `npx react-native info` (or `npx expo-env-info`). Say whether the New Architecture is on.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and OS
+      placeholder: Samsung Galaxy A22, Android 13 (One UI 5.1) / iPhone 16, iOS 26.1
+    validations:
+      required: true
+  - type: textarea
+    id: sdk
+    attributes:
+      label: SDKs that use the timer (if any)
+      description: For example Daily, CometChat, Jitsi, with versions.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/farisbasha/react-native-bg-timer-plus/security/advisories/new
+    about: Please report security issues privately, not as a public issue.
+  - name: Why apps stop in the background (dontkillmyapp.com)
+    url: https://dontkillmyapp.com
+    about: Per-maker explanations of how Android phones stop apps in the background.

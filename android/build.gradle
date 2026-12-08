@@ -1,0 +1,221 @@
+// react-native-bg-timer-plus: Android library build.
+//
+// One Java module class for both architectures:
+//   * New Architecture: `com.facebook.react` generates NativeRNBackgroundTimerSpec from
+//     src/NativeRNBackgroundTimer.ts (codegenConfig in package.json).
+//   * Old Architecture: src/oldarch/.../NativeRNBackgroundTimerSpec.java (hand-written copy).
+// Package class: BaseReactPackage (RN >= 0.74) or TurboReactPackage (RN < 0.74).
+// Written in Java on purpose: no Kotlin Gradle plugin needed, so RN 0.68 - latest all build.
+
+import groovy.json.JsonSlurper
+
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+
+def safeExtGet(prop, fallback) {
+  rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
+def pkgJson = new JsonSlurper().parseText(file("../package.json").text)
+
+def reactNativeVersion() {
+  // Same lookup order as react-native-screens: standard layout first, then an explicit
+  // REACT_NATIVE_NODE_MODULES_DIR, then Node's resolver (monorepos, pnpm).
+  def candidates = [new File(rootProject.projectDir, "../node_modules/react-native/package.json")]
+  if (rootProject.ext.has("REACT_NATIVE_NODE_MODULES_DIR")) {
+    candidates << new File(rootProject.ext.get("REACT_NATIVE_NODE_MODULES_DIR").toString(), "package.json")
+  }
+  candidates << new File(projectDir, "../../react-native/package.json")
+  def found = candidates.find { it.exists() }
+  if (found == null) {
+    try {
+      def proc = ["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootProject.projectDir)
+      proc.waitFor()
+      def out = proc.in.text.trim()
+      if (proc.exitValue() == 0 && out) found = new File(out)
+    } catch (Exception ignored) {}
+  }
+  if (found != null && found.exists()) {
+    def parts = new JsonSlurper().parseText(found.text).version.tokenize(".-")
+    return [parts[0].toInteger(), parts[1].toInteger()]
+  }
+  logger.warn("[react-native-bg-timer-plus] could not resolve react-native version; assuming latest")
+  return [0, 999]
+}
+
+def rnVersion = reactNativeVersion()
+def rnMinor = rnVersion[0] > 0 ? 999 : rnVersion[1]
+
+def isNewArchitectureEnabled() {
+  // RN 0.82+ always runs the New Architecture; earlier versions read gradle.properties.
+  return rootProject.hasProperty("newArchEnabled") && rootProject.getProperty("newArchEnabled") == "true"
+}
+def newArch = isNewArchitectureEnabled() || rnMinor >= 82
+
+// ---------------------------------------------------------------------------------------------
+// Duplicate-install detection (build time). The original react-native-background-timer, a fork
+// such as @boterop/react-native-background-timer, or a second copy of this package all register
+// the native module "RNBackgroundTimer"; two of them in one app crash at startup on Android
+// ("Native module RNBackgroundTimer tried to override ...") and fail to link on iOS.
+// ---------------------------------------------------------------------------------------------
+def checkDuplicates = {
+  def mine = projectDir.parentFile.canonicalFile
+  def offenders = []
+  rootProject.subprojects.each { p ->
+    if (p == project) return
+    def dir = p.projectDir.parentFile
+    def pj = new File(dir, "package.json")
+    if (!pj.exists() || dir.canonicalFile == mine) return
+    def json
+    try { json = new JsonSlurper().parseText(pj.text) } catch (Exception ignored) { return }
+    def javaDir = new File(p.projectDir, "src/main/java")
+    def registersSameModule = false
+    if (javaDir.exists()) {
+      javaDir.eachFileRecurse { f ->
+        if (!registersSameModule && (f.name.endsWith(".java") || f.name.endsWith(".kt")) && f.text.contains("\"RNBackgroundTimer\"")) {
+          registersSameModule = true
+        }
+      }
+    }
+    if (registersSameModule) offenders << "${json.name}@${json.version} (${dir})"
+  }
+  if (!offenders.isEmpty()) {
+    def msg = "[react-native-bg-timer-plus] Another package also registers the native module 'RNBackgroundTimer':\n  - " +
+      offenders.join("\n  - ") +
+      "\nOnly one may be installed. Remove it, or alias it to this package:\n" +
+      "  \"react-native-background-timer\": \"npm:react-native-bg-timer-plus@^${pkgJson.version}\"\n" +
+      "Set bgTimerPlus.allowDuplicate=true in gradle.properties to downgrade this error to a warning."
+    if (rootProject.findProperty("bgTimerPlus.allowDuplicate") == "true") logger.warn(msg)
+    else throw new GradleException(msg)
+  }
+}
+gradle.projectsEvaluated { checkDuplicates() }
+
+// ---------------------------------------------------------------------------------------------
+// Bare React Native opt-in for the foreground service, one line in android/gradle.properties:
+//   bgTimerPlus.foregroundServiceTypes=dataSync            (comma-separated, see README)
+//   bgTimerPlus.specialUseSubtype=Why the app needs it     (only with specialUse)
+//   bgTimerPlus.notificationPermission=false               (optional, default true)
+// When unset (default) the library manifest only adds WAKE_LOCK, exactly like 2.4.1.
+// https://developer.android.com/develop/background-work/services/fgs/declare
+// ---------------------------------------------------------------------------------------------
+def fgsTypePermissions = [
+  dataSync: "FOREGROUND_SERVICE_DATA_SYNC", mediaPlayback: "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  phoneCall: "FOREGROUND_SERVICE_PHONE_CALL", location: "FOREGROUND_SERVICE_LOCATION",
+  connectedDevice: "FOREGROUND_SERVICE_CONNECTED_DEVICE", mediaProjection: "FOREGROUND_SERVICE_MEDIA_PROJECTION",
+  camera: "FOREGROUND_SERVICE_CAMERA", microphone: "FOREGROUND_SERVICE_MICROPHONE",
+  health: "FOREGROUND_SERVICE_HEALTH", remoteMessaging: "FOREGROUND_SERVICE_REMOTE_MESSAGING",
+  systemExempted: "FOREGROUND_SERVICE_SYSTEM_EXEMPTED", shortService: null,
+  mediaProcessing: "FOREGROUND_SERVICE_MEDIA_PROCESSING", specialUse: "FOREGROUND_SERVICE_SPECIAL_USE",
+]
+def fgsTypesProp = rootProject.findProperty("bgTimerPlus.foregroundServiceTypes")
+def generatedManifest = null
+if (fgsTypesProp) {
+  def types = fgsTypesProp.toString().split(",").collect { it.trim() }.findAll { it }
+  types.each { t ->
+    if (!fgsTypePermissions.containsKey(t)) {
+      throw new GradleException("[react-native-bg-timer-plus] Unknown foregroundServiceType '${t}' in bgTimerPlus.foregroundServiceTypes. Use: ${fgsTypePermissions.keySet().join(', ')}")
+    }
+  }
+  def subtype = rootProject.findProperty("bgTimerPlus.specialUseSubtype")
+  if (types.contains("specialUse") && !subtype) {
+    throw new GradleException("[react-native-bg-timer-plus] specialUse needs bgTimerPlus.specialUseSubtype=<why> (Play Console reviews it).")
+  }
+  def perms = ["android.permission.WAKE_LOCK", "android.permission.FOREGROUND_SERVICE"]
+  types.each { t -> if (fgsTypePermissions[t]) perms << "android.permission.${fgsTypePermissions[t]}" }
+  if (rootProject.findProperty("bgTimerPlus.notificationPermission") != "false") perms << "android.permission.POST_NOTIFICATIONS"
+  def prop = types.contains("specialUse") ?
+    "\n      <property android:name=\"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE\" android:value=\"${groovy.xml.XmlUtil.escapeXml(subtype.toString())}\" />" : ""
+  def xml = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+${perms.unique().collect { "  <uses-permission android:name=\"${it}\" />" }.join("\n")}
+  <application>
+    <service android:name="com.bgtimerplus.BackgroundTimerService" android:exported="false"
+      android:foregroundServiceType="${types.join('|')}">${prop}
+    </service>
+  </application>
+</manifest>
+"""
+  generatedManifest = new File(buildDir, "generated/bgtimerplus/AndroidManifest.xml")
+  generatedManifest.parentFile.mkdirs()
+  generatedManifest.text = xml
+}
+
+apply plugin: "com.android.library"
+if (newArch) {
+  apply plugin: "com.facebook.react"
+}
+
+android {
+  def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger()
+  if (agpMajor >= 7) {
+    namespace "com.bgtimerplus"
+  }
+
+  // Floor 33: the newest symbol used is Context.RECEIVER_NOT_EXPORTED (API 33). Service#onTimeout
+  // overloads (34/35) carry no @Override and FGS type values are literals, so they need no newer
+  // SDK. A floor of 35 forced RN 0.71 apps (compileSdk 33, AGP 7.4) onto android-35.
+  compileSdkVersion Math.max(safeExtGet("compileSdkVersion", 35) as int, 33)
+
+  defaultConfig {
+    minSdkVersion safeExtGet("minSdkVersion", 21)
+    buildConfigField "boolean", "IS_NEW_ARCHITECTURE_ENABLED", newArch.toString()
+    buildConfigField "String", "BG_TIMER_PLUS_VERSION", "\"${pkgJson.version}\""
+    consumerProguardFiles "proguard-rules.pro"
+  }
+
+  if (agpMajor >= 8) {
+    buildFeatures {
+      buildConfig true
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+  }
+
+  lintOptions {
+    abortOnError false
+  }
+
+  sourceSets {
+    main {
+      if (generatedManifest != null) manifest.srcFile generatedManifest
+      java.srcDirs += [
+        newArch ? "src/newarch" : "src/oldarch",
+        rnMinor >= 74 ? "src/package-modern" : "src/package-legacy",
+      ]
+    }
+  }
+
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
+}
+
+repositories {
+  google()
+  mavenCentral()
+}
+
+dependencies {
+  if (rnMinor >= 71) {
+    implementation "com.facebook.react:react-android"
+  } else {
+    //noinspection GradleDynamicVersion
+    implementation "com.facebook.react:react-native:+"
+  }
+  testImplementation "junit:junit:4.13.2"
+}
+
+if (newArch) {
+  react {
+    jsRootDir = file("../src/")
+    libraryName = "RNBackgroundTimerSpec"
+    codegenJavaPackageName = "com.bgtimerplus"
+  }
+}
