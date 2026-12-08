@@ -33,7 +33,7 @@ jobs:
         run: node docs/scripts/build-llms-full.mjs --check
       - name: Tarball contains the build output
         run: |
-          npm pack --dry-run --json > pack.json
+          npm pack --dry-run --json --ignore-scripts > pack.json
           node -e '
             const f = require("./pack.json")[0].files.map((x) => x.path);
             const need = ["lib/", "android/", "ios/", "jest/", "plugin/build/", "app.plugin.js", "README.md", "llms.txt", "AGENTS.md", "skills/"];
