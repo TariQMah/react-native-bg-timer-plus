@@ -6,10 +6,16 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # react and react-test-renderer must stay on the exact same version.
+      react-together:
+        patterns: ['react', 'react-test-renderer']
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
     ignore:
+      # Major bumps of build tooling are done by hand, not by the bot.
+      - dependency-name: '*'
+        update-types: [version-update:semver-major]
       - dependency-name: react-native
         update-types: [version-update:semver-major, version-update:semver-minor]
       - dependency-name: '@react-native/*'
@@ -20,6 +26,9 @@ updates:
       interval: monthly
     open-pull-requests-limit: 3
     ignore:
+      # Major bumps of build tooling are done by hand, not by the bot.
+      - dependency-name: '*'
+        update-types: [version-update:semver-major]
       - dependency-name: react-native
       - dependency-name: '@react-native/*'
       - dependency-name: '@react-native-community/*'
