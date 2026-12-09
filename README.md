@@ -654,3 +654,11 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Security issues: [SECURITY.md](./SECUR
 
 MIT © [Faris Basha](https://github.com/farisbasha). Based on the API of `react-native-background-timer` by David
 Ocetnik (MIT); no code was copied. See [LICENSE](./LICENSE).
+
+## More from the maintainer
+
+- [react-native-push-doctor](https://github.com/farisbasha/react-native-push-doctor): finds and fixes why push
+  notifications don't arrive (Android OEM battery killers, blocked channels, FCM priority downgrades, iOS Focus),
+  with an open dataset of OEM settings screens.
+- [@howincodes/expo-dynamic-app-icon](https://github.com/farisbasha/expo-dynamic-app-icon): change the app icon
+  at runtime in Expo apps (config plugin for iOS and Android).
